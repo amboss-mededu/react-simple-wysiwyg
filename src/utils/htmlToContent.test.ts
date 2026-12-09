@@ -354,7 +354,7 @@ describe('htmlToContent', () => {
           type: 'inline',
           content: [
             { type: 'text', value: 'first ' },
-            { type: 'phrasionary', id: '123', value: 'line' },
+            { type: 'phrasionary', id: '123', value: '<b>line</b>' },
             { type: 'text', value: '\n ' },
             { type: 'phrasionary', id: '123', value: 'second' },
             { type: 'text', value: ' line' },
@@ -364,6 +364,65 @@ describe('htmlToContent', () => {
     };
 
     expect(htmlToContent(html)).toEqual(expected);
+  });
+
+  describe('formatting wrapped around phrasionary links', () => {
+    const link = (text: string, id = '123') =>
+      `<span data-content-type="phrasionary" data-content-id="${id}">${text}</span>`;
+    const inline = (html: string) =>
+      (htmlToContent(html).children[0] as { content: unknown[] }).content;
+
+    test.each(['b', 'i', 'sub', 'sup'])(
+      'moves <%s> around a link into the link value',
+      (tag) => {
+        expect(inline(`<${tag}>${link('term')}</${tag}>`)).toEqual([
+          { type: 'phrasionary', id: '123', value: `<${tag}>term</${tag}>` },
+        ]);
+      },
+    );
+
+    test('keeps bold on text that shares the bold run with a link', () => {
+      expect(inline(`<b>foo ${link('term')}</b> bar`)).toEqual([
+        { type: 'text', value: '<b>foo </b>' },
+        { type: 'phrasionary', id: '123', value: '<b>term</b>' },
+        { type: 'text', value: ' bar' },
+      ]);
+    });
+
+    test('nests several wrappers in order', () => {
+      expect(inline(`<b><i>${link('term')}</i></b>`)).toEqual([
+        { type: 'phrasionary', id: '123', value: '<b><i>term</i></b>' },
+      ]);
+    });
+
+    test('keeps text order when a formatted link follows plain text in a wrapper', () => {
+      expect(
+        inline(`<span>before <b>${link('term')}</b> after</span>`),
+      ).toEqual([
+        { type: 'text', value: 'before ' },
+        { type: 'phrasionary', id: '123', value: '<b>term</b>' },
+        { type: 'text', value: ' after' },
+      ]);
+    });
+
+    test('combines outer and inner formatting', () => {
+      expect(inline(`<b>${link('<i>term</i>')}</b>`)).toEqual([
+        { type: 'phrasionary', id: '123', value: '<b><i>term</i></b>' },
+      ]);
+    });
+
+    test('leaves a bold-wrapped dosage entity unchanged', () => {
+      expect(
+        inline(
+          '<b><span data-type="dosageEntity" data-dosage-entity-id="drug-1"></span></b>',
+        ),
+      ).toEqual([{ type: 'ngde', entityId: 'drug-1' }]);
+    });
+
+    test('round-trips through contentToHtml without losing formatting', () => {
+      const first = htmlToContent(`<div><b>foo ${link('term')}</b> bar</div>`);
+      expect(htmlToContent(contentToHtml(first))).toEqual(first);
+    });
   });
 
   test('handles list items with inline formatting', () => {

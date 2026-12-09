@@ -265,9 +265,15 @@ function buildInlineFromNodes(
     // Check if this element contains phrasionary spans recursively
     const phrasionarySpans = findPhrasionarySpans(node);
     if (phrasionarySpans.length > 0) {
-      // If we found phrasionary content, we need to carefully parse this element
+      // If we found phrasionary content, we need to carefully parse this element.
+      // A formatting wrapper (<b>, <i>, …) is carried down as a mark so it is
+      // not lost when the browser wraps a whole link in it.
       flushText();
-      parseElementWithPhrasionary(node, out);
+      parseElementWithPhrasionary(
+        node,
+        out,
+        PRESERVE_INLINE.has(tag) ? [tag] : [],
+      );
     } else {
       // For everything else inside an inline run, serialize to text with allowed tags preserved
       textBuf += serializeAllowedInline(node);
@@ -330,18 +336,32 @@ function findPhrasionarySpans(element: Element): Element[] {
 }
 
 /**
+ * Wrap a serialized fragment in the given formatting tags, outermost first.
+ * Whitespace-only fragments are left bare so line breaks stay clean.
+ */
+function wrapMarks(value: string, marks: string[]): string {
+  if (marks.length === 0 || value.trim() === '') return value;
+  return marks.reduceRight((acc, m) => `<${m}>${acc}</${m}>`, value);
+}
+
+/**
  * Parse an element that contains phrasionary or NGDE spans, carefully extracting
- * text content and phrasionary/NGDE content in order
+ * text content and phrasionary/NGDE content in order.
+ *
+ * `marks` holds the formatting tags (<b>, <i>, <sub>, <sup>) wrapping `element`.
+ * They are pushed down onto the text fragments and into phrasionary values,
+ * because the structured content cannot express a tag spanning several items.
  */
 function parseElementWithPhrasionary(
   element: Element,
   out: Array<TextContent | PhrasionaryContent | NgdeContent>,
+  marks: string[] = [],
 ): void {
   let textBuf = '';
 
   const flushText = () => {
     if (textBuf !== '') {
-      out.push({ type: 'text', value: textBuf });
+      out.push({ type: 'text', value: wrapMarks(textBuf, marks) });
       textBuf = '';
     }
   };
@@ -372,10 +392,12 @@ function parseElementWithPhrasionary(
       flushText();
 
       const id = (node as HTMLElement).dataset.contentId!;
-      // Preserve allowed inline formatting (b, i, sub, sup)
-      const value = Array.from(node.childNodes)
-        .map(serializeAllowedInline)
-        .join('');
+      // Preserve allowed inline formatting (b, i, sub, sup), including any
+      // formatting that wraps the span from outside
+      const value = wrapMarks(
+        Array.from(node.childNodes).map(serializeAllowedInline).join(''),
+        marks,
+      );
       out.push({ type: 'phrasionary', id, value });
       continue;
     }
@@ -403,8 +425,13 @@ function parseElementWithPhrasionary(
     // Check if this element contains phrasionary or NGDE spans
     const phrasionarySpans = findPhrasionarySpans(node);
     if (phrasionarySpans.length > 0) {
-      // Recursively parse this element
-      parseElementWithPhrasionary(node, out);
+      // Recursively parse this element, carrying its formatting down
+      flushText();
+      parseElementWithPhrasionary(
+        node,
+        out,
+        PRESERVE_INLINE.has(tag) ? [...marks, tag] : marks,
+      );
     } else {
       // No phrasionary content, serialize normally
       textBuf += serializeAllowedInline(node);
